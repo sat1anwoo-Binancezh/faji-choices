@@ -24,7 +24,7 @@ button:not(:disabled):hover{border-color:#9daec1}
 .tabs button[aria-current=true]{color:var(--blue);background:#eef5fc;border-color:#e7eef6;font-weight:750}
 .layout{max-width:1200px;margin:auto;padding:24px 26px 48px;display:grid;grid-template-columns:247px minmax(0,1fr);gap:34px}
 .sidebar{align-self:start;position:sticky;top:86px;max-height:calc(100dvh - 106px);display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);padding-right:18px}
-.side-head,.choice-top,.pager,.section-end,.source-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.side-head,.choice-top,.section-end,.source-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .side-head{font-weight:750;margin:2px 0 10px}
 .chapters{overflow:auto;scrollbar-width:thin}
 .ch{padding:7px 9px;display:flex;justify-content:space-between;align-items:baseline;width:100%;margin:0 0 3px;text-align:left;border-color:transparent;font-size:.9rem}
@@ -40,10 +40,16 @@ h2{font-size:1.1rem}
 .filters{display:flex;gap:8px;margin-top:15px;align-items:center;flex-wrap:wrap}
 select,input[type=search]{background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 10px;max-width:100%;min-height:40px}
 input[type=search]{flex:1;min-width:140px}
-.pane{border:1px solid var(--line);border-radius:17px;padding:22px 25px}
+.pane{min-width:0;border:1px solid var(--line);border-radius:17px;padding:22px 25px;content-visibility:auto;contain-intrinsic-block-size:auto 430px}
+.question-list{display:grid;grid-template-columns:minmax(0,1fr);gap:15px}
+.result-count{margin-top:10px}
+.load-more{display:block;margin:18px auto 0}
 .choice-top{margin-bottom:14px}
+.choice-meta{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px}
 .chip{display:inline-block;font-size:.76rem;font-weight:740;padding:2px 8px;background:#eef5fc;color:var(--blue);border-radius:5px}
 .chip.multi{background:#f1eff8;color:#4f3b78}
+.round-count{padding:1px 7px;background:var(--soft);border-radius:5px;color:var(--sub);font-size:.76rem;white-space:nowrap}
+.round-count.done{background:#eaf3fb;color:var(--blue);font-weight:700}
 .tag{font-size:.78rem;color:var(--sub)}
 .question{font-size:clamp(1.04rem,2.5vw,1.22rem);line-height:1.8;font-weight:690;overflow-wrap:anywhere}
 .options{display:grid;gap:9px;margin:15px 0 0}
@@ -62,7 +68,7 @@ input[type=search]{flex:1;min-width:140px}
 .missing .state{color:var(--yellow)}
 .incorrect .state{color:var(--red)}
 .section-end{margin-top:16px}
-.action,.pager button{padding:7px 13px}
+.action{padding:7px 13px}
 .action.main{background:#204c7e;color:white;border-color:#204c7e;font-weight:750}
 .action.main:not(:disabled):hover{background:#1a416f}
 .result{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}
@@ -82,8 +88,6 @@ input[type=search]{flex:1;min-width:140px}
 .evidence summary{cursor:pointer;font-size:.87rem;font-weight:690}
 .evidence p{margin-top:7px;white-space:pre-wrap;overflow-wrap:anywhere}
 .source-bar{margin-top:11px;color:var(--muted);font-size:.78rem;justify-content:flex-start;flex-wrap:wrap}
-.pager{margin-top:15px}
-.pager .position{font-size:.87rem;color:var(--muted)}
 .empty{padding:25px;border:1px dashed var(--line);border-radius:14px;color:var(--sub)}
 .mobile-menu{display:none;padding:5px 10px}
 .hint{font-size:.83rem;color:var(--sub)}
@@ -134,15 +138,12 @@ input[type=search]{flex:1;min-width:140px}
       <h1 id="chapterTitle"></h1>
       <div class="filters">
         <label><span hidden>资料类别</span><select id="sourceFilter" aria-label="资料类别"></select></label>
-        <input id="search" type="search" placeholder="搜考点、题干或来源" aria-label="搜索题库">
+        <input id="search" type="search" placeholder="搜索题干关键词" aria-label="搜索题库" aria-controls="quiz">
       </div>
+      <p id="resultCount" class="count result-count" aria-live="polite"></p>
     </section>
-    <div id="quiz"></div>
-    <div class="pager" id="pager" hidden>
-      <button id="previous" type="button">上一题</button>
-      <span id="position" class="position"></span>
-      <button id="next" type="button">下一题</button>
-    </div>
+    <div id="quiz" class="question-list"></div>
+    <button id="loadMore" class="action load-more" type="button" hidden>继续加载</button>
   </main>
 </div>
 <dialog id="about" aria-labelledby="aboutTitle">
@@ -157,19 +158,26 @@ const {chapters,questions,coverage}=JSON.parse(document.getElementById('bank').t
 const $=id=>document.getElementById(id);
 const key='faji-choices:criminal:v1', letters='ABCDE';
 const sources=[...new Set(questions.map(q=>q.src))];
-const state={mode:'practice',ch:0,source:'all',search:'',id:'',answers:{}};
+const state={mode:'practice',ch:0,source:'all',search:'',answers:{}};
 try{Object.assign(state,JSON.parse(localStorage.getItem(key)||'{}'));}catch{}
 if(!state.answers||typeof state.answers!=='object') state.answers={};
 if(!Number.isInteger(state.ch)||state.ch<0||state.ch>chapters.length) state.ch=0;
 if(!sources.includes(state.source)) state.source='all';
-let selected=new Set(), result=null, current=null;
+const questionById=new Map(questions.map(q=>[q.id,q]));
+const openRounds=new Map();
+const searchText=text=>text.normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+const searchable=new Map(questions.map(q=>[q.id,searchText([q.q,q.original,q.ref,q.src,chapters[q.ch-1],
+ q.full.match(/【考点】([^【]{1,80})|^对照考点：(.+)$/)?.[0],q.also?.join(' ')].join(' '))]));
+let matches=[], loaded=0;
 const esc=text=>String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function persist(){try{localStorage.setItem(key,JSON.stringify(state));}catch{}}
 function inNotebook(q){return state.answers[q.id]?.status==='wrong'||(!state.answers[q.id]&&q.wrong.length>0);}
 const belongs=(q,source)=>source==='all'||q.src===source||(source==='马工程80题'&&q.also?.some(x=>x.startsWith('马工程')));
-function list(){const query=state.search.trim().toLowerCase();return questions.filter(q=>
- (!state.ch||q.ch===state.ch) && belongs(q,state.source) && (state.mode!=='mistakes'||inNotebook(q)||result&&current?.id===q.id)
- && (!query||[q.q,q.ref,q.src,chapters[q.ch-1],q.also?.join(' ')].join(' ').toLowerCase().includes(query)));}
+function list(){
+ const terms=state.search.normalize('NFKC').toLowerCase().split(/[\s,，、]+/).filter(Boolean);
+ return questions.filter(q=>(!state.ch||q.ch===state.ch)&&belongs(q,state.source)&&
+  (state.mode!=='mistakes'||inNotebook(q))&&terms.every(term=>searchable.get(q.id).includes(term)));
+}
 const cue=/(?:明知|误以为|没有另行|仅是|仅有|未经|事后|事前|事中|不能|不应|不属于|不构成|不足|未满\s*\d+\s*周岁|已满\s*\d+\s*周岁|没有|主动|强行|拒绝|(?:\d+(?:\.\d+)?\s*(?:万余元|余万元|百万元|万元|元|人|年|个月|分钟|周岁|毫克|毫升|千克))|因[^，。；]{1,10}(?=[，。；])|另行实施|同一行为|独立实施|依法|当场|使用暴力|到案后|逃匿)/g;
 const legal=/(?:不构成犯罪|不得|但[是若]|除非|不再|不属于|一罪论处|数罪并罚|从一重罪处断|择一重罪|择重处罚|[应可]以?当?[从减]轻|应当|可以|[\u4e00-\u9fa5]{2,13}罪(?=[，。；、与]|$)|既遂|未遂|中止|竞合|共同犯罪|刑事责任|从重处罚|免除处罚|法定刑|因果关系|不正当利益|非法占有目的)/g;
 function paint(text,part){const expression=part==='fact'?cue:legal;let html='', cursor=0, n=0;
@@ -196,56 +204,29 @@ function nav(){
  $('chapterTitle').textContent=state.ch?'第 '+state.ch+' 章　'+chapters[state.ch-1]:state.mode==='mistakes'?'待订正的题':'全部章节';
  $('sourceFilter').value=state.source;
 }
-function classifications(q,i){
+function classifications(q,i,selected,result){
  if(!result)return selected.has(i)?['selected',''] :['',''];
  return q.key.includes(i)?selected.has(i)?['correct','选对']:['missing','漏选']:
  selected.has(i)?['incorrect','错选']:['',''];
 }
-function card(){
- const items=list();
- current=items.find(q=>q.id===state.id)||items[0]||null;
- if(!current){
-   $('quiz').innerHTML='<p class="empty">'+(state.mode==='mistakes'?'这里没有待订正的题。':'没有符合条件的题。')+'</p>';
-   $('pager').hidden=true;nav();persist();return;
- }
- const q=current, index=items.indexOf(q);
- state.id=q.id;
+function card(q){
+ const {selected=new Set(),result}=openRounds.get(q.id)||{};
+ const attempts=state.answers[q.id]?.attempts||0;
  const opts=q.options.map((o,i)=>{
-   const [cls,msg]=classifications(q,i);
+   const [cls,msg]=classifications(q,i,selected,result);
    return '<label class="option '+cls+'"><input name="answer" type="'+(q.multi?'checkbox':'radio')+'" value="'+i+'" '+(selected.has(i)?'checked ':'')+(result?'disabled':'')+'><span class="letter">'+letters[i]+'</span><span class="opt-text">'+esc(o)+'</span><span class="state">'+msg+'</span></label>';
  }).join('');
  const from='第 '+q.ch+' 章 · '+chapters[q.ch-1];
  const question=result?paint(q.q,'fact'):esc(q.q);
- $('quiz').innerHTML='<article class="pane"><div class="choice-top"><div><span class="chip '+(q.multi?'multi':'')+'">'+(q.multi?'多选':'单选')+'</span> <span class="tag">'+esc(q.src)+'</span></div><span class="count">'+esc(from)+'</span></div>'+
- '<h2 class="question" id="stem" tabindex="-1">'+question+'</h2>'+
+ return '<article class="pane" data-id="'+q.id+'" aria-labelledby="stem-'+q.id+'"><div class="choice-top"><div class="choice-meta"><span class="chip '+(q.multi?'multi':'')+'">'+(q.multi?'多选':'单选')+'</span>'+
+ '<span class="round-count'+(attempts?' done':'')+'">已刷 '+attempts+' 轮</span><span class="tag">'+esc(q.src)+'</span></div><span class="count">'+esc(from)+'</span></div>'+
+ '<h2 class="question" id="stem-'+q.id+'" tabindex="-1">'+question+'</h2>'+
  (q.original?'<details class="evidence"><summary>查看完整题干</summary><p>'+esc(q.original)+'</p></details>':'')+
- '<form id="answerForm"><div class="options" role="group" aria-label="作答选项">'+opts+'</div><div class="section-end"><span class="hint">'+(!result&&q.multi?'选全后提交，漏选计错。':'')+'</span>'+
- (!result?'<button class="action main" id="submit" type="submit" '+(selected.size?'':'disabled')+'>提交答案</button>':'<button class="action" id="retry" type="button">重做本题</button>')+'</div></form>'+
- (result?showResult(q):'')+'</article>';
- const form=$('answerForm');
- form.onchange=()=>{
-   selected=new Set([...form.querySelectorAll('input:checked')].map(x=>Number(x.value)));
-   form.querySelectorAll('.option').forEach(el=>el.classList.toggle('selected',el.querySelector('input').checked));
-   $('submit').disabled=!selected.size;
- };
- form.onsubmit=event=>{
-   event.preventDefault();
-   if(result||!selected.size)return;
-   const ok=selected.size===q.key.length&&q.key.every(i=>selected.has(i));
-   const prev=state.answers[q.id]||{};
-   state.answers[q.id]={status:ok?'correct':'wrong',attempts:(prev.attempts||0)+1,
-                         misses:(prev.misses||0)+(ok?0:1)};
-   result={ok};
-   card();$('feedback').focus({preventScroll:true});
- };
- if(result)$('retry').onclick=()=>reset(q.id);
- $('pager').hidden=false;
- $('position').textContent=(index+1)+' / '+items.length;
- $('previous').disabled=index===0;
- $('next').disabled=index===items.length-1;
- nav();persist();
+ '<form><div class="options" role="group" aria-label="作答选项">'+opts+'</div><div class="section-end"><span class="hint">'+(!result&&q.multi?'选全后提交，漏选计错。':state.mode==='mistakes'&&result?.ok?'已订正':'')+'</span>'+
+ (!result?'<button class="action main submit-answer" type="submit" '+(selected.size?'':'disabled')+'>提交答案</button>':'<button class="action retry" type="button">重做本题</button>')+'</div></form>'+
+ (result?showResult(q,result):'')+'</article>';
 }
-function showResult(q){
+function showResult(q,result){
  const correct=q.key.map(i=>letters[i]).join('、');
  const explanation=q.reasons.map((line,i)=>{
    const active=q.key.includes(i);
@@ -253,27 +234,83 @@ function showResult(q){
     (line?paint(line,'rule'):q.lead?'理由见上方本题共用解析。':'理由见下方教材原解析。')+'</div></li>';
  }).join('');
  const complete=q.full&&q.full!==q.lead?'<details class="evidence"><summary>查看完整解析</summary><p>'+paint(q.full,'rule')+'</p></details>':'';
- return '<section class="result" id="feedback" tabindex="-1" aria-label="本题解析">'+
+ return '<section class="result" tabindex="-1" aria-label="本题解析">'+
  '<div class="verdict '+(result.ok?'':'bad')+'">'+(result.ok?'答对了':'本题有错选或漏选')+'　答案 '+correct+'</div>'+
  (q.lead?'<p class="lead">'+paint(q.lead,'rule')+'</p>':'')+
  '<ol class="reasons" aria-label="逐项解析">'+explanation+'</ol>'+
  (q.note?'<p class="lead"><b>口径说明</b>　'+paint(q.note,'rule')+'</p>':'')+complete+
  '<p class="source-bar">'+esc(q.src)+' · '+esc(q.ref)+(q.also?.length?' · 同题收录 '+esc(q.also.join('、')):'')+'</p></section>';
 }
-function reset(id=''){selected=new Set();result=null;state.id=id;card();}
-function step(n){const items=list(),index=items.findIndex(q=>q.id===current?.id);if(!items[index+n])return;reset(items[index+n].id);$('stem')?.focus();}
+const loadTrigger=$('loadMore');
+const moreObserver=new IntersectionObserver(entries=>{
+ if(entries.some(entry=>entry.isIntersecting)) appendCards();
+},{rootMargin:'350px'});
+function appendCards(){
+ const end=Math.min(loaded+24,matches.length);
+ $('quiz').insertAdjacentHTML('beforeend',matches.slice(loaded,end).map(card).join(''));
+ loaded=end;
+ loadTrigger.hidden=loaded===matches.length;
+ if(loadTrigger.hidden) moreObserver.unobserve(loadTrigger);
+}
+function renderList(scroll=false){
+ matches=list();loaded=0;
+ $('resultCount').textContent=(state.search.trim()?'找到 ':'共 ')+matches.length+' 道题';
+ $('quiz').innerHTML=matches.length?'':'<p class="empty">'+(state.mode==='mistakes'?'这里没有待订正的题。':'没有符合条件的题。')+'</p>';
+ moreObserver.unobserve(loadTrigger);
+ appendCards();
+ if(!loadTrigger.hidden) moreObserver.observe(loadTrigger);
+ nav();persist();
+ if(scroll)window.scrollTo(0,0);
+}
+function readChoices(form){return new Set([...form.querySelectorAll('input:checked')].map(x=>Number(x.value)));}
+$('quiz').onchange=event=>{
+ const form=event.target.form;
+ if(!form)return;
+ const selected=readChoices(form);
+ openRounds.set(form.closest('.pane').dataset.id,{selected});
+ form.querySelectorAll('.option').forEach(el=>el.classList.toggle('selected',el.querySelector('input').checked));
+ form.querySelector('.submit-answer').disabled=!selected.size;
+};
+$('quiz').onsubmit=event=>{
+ event.preventDefault();
+ const form=event.target, pane=form.closest('.pane'), q=questionById.get(pane.dataset.id);
+ const selected=readChoices(form);
+ if(!selected.size||openRounds.get(q.id)?.result)return;
+ const ok=selected.size===q.key.length&&q.key.every(i=>selected.has(i));
+ const previous=state.answers[q.id]||{};
+ state.answers[q.id]={status:ok?'correct':'wrong',attempts:(previous.attempts||0)+1,
+                      misses:(previous.misses||0)+(ok?0:1)};
+ openRounds.set(q.id,{selected,result:{ok}});
+ pane.outerHTML=card(q);
+ $('stem-'+q.id).closest('.pane').querySelector('.result').focus({preventScroll:true});
+ nav();persist();
+};
+$('quiz').onclick=event=>{
+ const button=event.target.closest('.retry');
+ if(!button)return;
+ const pane=button.closest('.pane'), id=pane.dataset.id;
+ openRounds.delete(id);
+ pane.outerHTML=card(questionById.get(id));
+ $('stem-'+id).focus();
+};
+loadTrigger.onclick=appendCards;
 $('chapters').onclick=event=>{const button=event.target.closest('[data-ch]');if(!button)return;
- state.ch=Number(button.dataset.ch);$('sidebar').classList.remove('open');$('chapterMenu').setAttribute('aria-expanded','false');reset();};
+ state.ch=Number(button.dataset.ch);$('sidebar').classList.remove('open');$('chapterMenu').setAttribute('aria-expanded','false');renderList(true);};
 $('chapterMenu').onclick=()=>{const shown=$('sidebar').classList.toggle('open');$('chapterMenu').setAttribute('aria-expanded',String(shown));};
-$('practice').onclick=()=>{state.mode='practice';state.source='all';state.ch=0;state.search='';$('search').value='';reset();};
-$('mistakes').onclick=()=>{state.mode='mistakes';state.source='all';state.ch=0;state.search='';$('search').value='';reset();};
-$('previous').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('practice').onclick=()=>{state.mode='practice';state.source='all';state.ch=0;state.search='';$('search').value='';renderList(true);};
+$('mistakes').onclick=()=>{state.mode='mistakes';state.source='all';state.ch=0;state.search='';$('search').value='';renderList(true);};
 $('sourceFilter').innerHTML='<option value="all">全部资料</option>'+sources.map(s=>'<option>'+esc(s)+'</option>').join('');
-$('sourceFilter').onchange=event=>{state.source=event.target.value;reset();};
-$('search').value=state.search;$('search').oninput=e=>{state.search=e.target.value;reset();};
+$('sourceFilter').onchange=event=>{state.source=event.target.value;renderList(true);};
+$('search').value=state.search;
+function doSearch(event){
+ if(event.isComposing||state.search===event.target.value)return;
+ state.search=event.target.value;state.ch=0;state.source='all';renderList();
+}
+$('search').oninput=doSearch;
+$('search').oncompositionend=doSearch;
 $('aboutBtn').onclick=()=>$('about').showModal();
 $('coverage').innerHTML='<p>母子题收录两份错题本里的 '+coverage['错题本']+' 道，已预装到错题本。马工程仿真 '+coverage['马工程80题']+' 道。</p><p>同题保留一次并标注来源。专项题另有罪数、罪名辨析、量刑和从重主体。订正记录保存在当前浏览器。</p>';
-card();
+renderList();
 </script>
 </body>
 </html>
